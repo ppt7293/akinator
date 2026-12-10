@@ -40,6 +40,7 @@ ol.log li:first-child{border-top:0}
 .ans .yes{background:var(--yes)}.ans .partial_yes{background:var(--pyes)}.ans .neutral{background:var(--neu)}.ans .partial_no{background:var(--pno)}.ans .no{background:var(--no)}
 .tabs{display:flex;gap:0;margin-bottom:10px}.tabs button{flex:1;border-radius:0}.tabs button:first-child{border-radius:8px 0 0 8px}.tabs button:last-child{border-radius:0 8px 8px 0}
 .tabs button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
+.notice{background:var(--bg);border:1px solid var(--acc);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-weight:600}
 .big{font-size:1.15rem;font-weight:700;margin:4px 0}
 .err{color:var(--no);min-height:1.5em;margin:8px 0 0}
 [hidden]{display:none!important}
@@ -118,7 +119,7 @@ const norm=(c)=>c.trim().normalize('NFKC').toLowerCase();
 const pid=(c)=>PREFIX+Array.from(new TextEncoder().encode(norm(c)),(b)=>b.toString(16).padStart(2,'0')).join('');
 const rnd=(n)=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
 
-let state=null,mode='ask',logFilter='mine';
+let state=null,mode='ask',logFilter='mine',wasLC=false;
 let peer=null,isHost=false,room=null,guestConn=null,hostConn=null,joinTimer=null,leaving=false,gen=0;
 $('name').value=ls.get('akinator-name')||'';
 const myName=()=>{const n=$('name').value.trim();ls.set('akinator-name',n);return n||'プレイヤー'};
@@ -126,14 +127,14 @@ const showErr=(t)=>{(state?$('gameErr'):$('homeErr')).textContent=t||''};
 
 // ---------- ホスト側(ゲーム進行) ----------
 function makeCode(){let c='';for(let i=0;i<5;i++)c+=CODE_CHARS[rnd(CODE_CHARS.length)];return c}
-function resetRound(){room.phase='setup';room.turn=rnd(2);room.pending=null;room.log=[];room.winner=null;room.players.forEach((p)=>p.secret='')}
+function resetRound(){room.phase='setup';room.turn=rnd(2);room.first=room.turn;room.lastChance=false;room.pending=null;room.log=[];room.winner=null;room.players.forEach((p)=>p.secret='')}
 function view(i){
   const ended=room.phase==='end', guestUp=!!(guestConn&&guestConn.open);
   return {code:room.code,you:i,phase:room.phase,turn:room.turn,
     names:room.players.map((p)=>p.name),connected:[true,guestUp].slice(0,room.players.length),
     secretSet:room.players.map((p)=>!!p.secret),mySecret:room.players[i].secret,
     pending:room.pending&&{type:room.pending.type,text:room.pending.text,by:room.pending.by},
-    log:room.log.map((e)=>({...e})),winner:room.winner,secrets:ended?room.players.map((p)=>p.secret):null};
+    log:room.log.map((e)=>({...e})),winner:room.winner,lastChance:!!room.lastChance,secrets:ended?room.players.map((p)=>p.secret):null};
 }
 function broadcast(){
   ls.set('akinator-host',{room});
@@ -147,6 +148,7 @@ function handle(me,m){
       room.players[me].secret=s;if(room.players.every((p)=>p.secret))room.phase='play';break}
     case 'ask':case 'guess':{const t=clean(m.text);
       if(room.phase!=='play'||room.turn!==me||room.pending||!t)return;
+      if(room.lastChance&&m.type==='ask')return; // 最後のチャンスは解答のみ
       const e={no:room.log.length+1,by:me,type:m.type==='ask'?'question':'guess',text:t,result:null};
       room.log.push(e);room.pending=e;break}
     case 'answer':{const e=room.pending;
@@ -154,7 +156,13 @@ function handle(me,m){
       e.result=m.value;room.pending=null;room.turn=me;break}
     case 'judge':{const e=room.pending;if(!e||e.type!=='guess'||e.by!==opp)return;
       e.result=m.correct?'correct':'wrong';room.pending=null;
-      if(m.correct){room.phase='end';room.winner=e.by}else room.turn=me;break}
+      if(room.lastChance){ // 最後のチャンスへの判定(判定者meは先に正解した側)
+        room.phase='end';room.lastChance=false;
+        room.winner=m.correct?'draw':me; // 正解なら引き分け、外れなら先に当てた側の勝ち
+      }else if(m.correct){
+        room.lastChance=true;room.turn=me; // 先攻・後攻どちらが正解しても、相手に最後の1回
+      }else room.turn=me;
+      break}
     case 'rematch':if(room.phase!=='end')return;resetRound();break;
     default:return;
   }
@@ -248,6 +256,7 @@ function logItem(e,s){
 
 function render(){
   const s=state;if(!s)return;
+  if(s.lastChance){mode='guess';wasLC=true}else if(wasLC){mode='ask';wasLC=false}
   $('home').hidden=true;$('game').hidden=false;$('gameErr').textContent='';
   $('roomCode').textContent=s.code;
   const opp=1-s.you;
@@ -273,14 +282,14 @@ function render(){
     const t=$('turn'),act=$('act');
     if(s.phase==='end'){
       t.hidden=true;act.hidden=true;
-      $('result').textContent=s.winner===s.you?'あなたの勝ち!':`${s.names[s.winner]}の勝ち`;
+      $('result').textContent=s.winner==='draw'?'引き分け!お互いにお題を当てました':s.winner===s.you?'あなたの勝ち!':`${s.names[s.winner]}の勝ち`;
       $('reveal').innerHTML=s.names.map((n,i)=>`${esc(n)}のお題: <b>${esc(s.secrets[i])}</b>`).join('<br>');
       return;
     }
     t.hidden=false;
     const mine=s.turn===s.you;
     t.className='turn '+(mine?'mine':'theirs');
-    t.textContent=mine?'あなたのターン':`${s.names[s.turn]}のターン`;
+    t.textContent=s.lastChance?(mine?'あなたの最後のチャンス':`${s.names[s.turn]}の最後のチャンス(当てれば引き分け)`):(mine?'あなたのターン':`${s.names[s.turn]}のターン`);
     const p=s.pending;
     act.hidden=false;
     if(p&&p.by===opp&&p.type==='question'){
@@ -295,7 +304,7 @@ function render(){
       act.innerHTML=`<div class="secret">${p.type==='guess'?'解答':'質問'}を送りました。相手の返答を待っています…</div><div class="big">${esc(p.text)}</div>`;
     }else if(mine){
       const prev=$('inp')?.value||'';
-      act.innerHTML=`<div class="tabs"><button data-m="ask" aria-pressed="${mode==='ask'}">質問する</button><button data-m="guess" aria-pressed="${mode==='guess'}">解答する</button></div>
+      act.innerHTML=`${s.lastChance?'<div class="notice">相手が正解しました。最後のチャンスです。あなたも当てれば引き分けです。</div>':`<div class="tabs"><button data-m="ask" aria-pressed="${mode==='ask'}">質問する</button><button data-m="guess" aria-pressed="${mode==='guess'}">解答する</button></div>`}
       <input id="inp" type="text" maxlength="100" autocomplete="off" placeholder="${mode==='ask'?'例: それは生き物ですか?':'相手のお題はこれだ!'}">
       <button id="go" class="primary" style="width:100%;margin-top:10px">${mode==='ask'?'質問を送る':'この答えで解答する'}</button>`;
       $('inp').value=prev;
