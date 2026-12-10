@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ターン制アキネイター</title>
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#172033;--sub:#5d677c;--line:#d5dbe6;--acc:#2b59d9;--acc-ink:#fff;
+--yes:#1f9d63;--pyes:#6fae2e;--neu:#7c8599;--pno:#d98a1f;--no:#d6453d}
+@media (prefers-color-scheme:dark){:root{--bg:#10151f;--card:#1a2130;--ink:#e8ecf5;--sub:#9aa5ba;--line:#2c3546;--acc:#6b8cff;--acc-ink:#0c1220}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.5rem;margin:8px 0 4px}
+p.lead{color:var(--sub);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+label{display:block;font-weight:600;margin-bottom:6px}
+input[type=text]{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;border-radius:8px}
+button.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.sep{color:var(--sub);text-align:center;margin:12px 0;font-size:.9rem}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px}
+.code{font:700 1.6rem/1 ui-monospace,Menlo,monospace;letter-spacing:.15em}
+.turn{padding:10px 14px;border-radius:10px;font-weight:700;text-align:center;margin-bottom:14px}
+.turn.mine{background:var(--acc);color:var(--acc-ink)}.turn.theirs{background:var(--card);border:1px dashed var(--line);color:var(--sub)}
+.secret{color:var(--sub);font-size:.9rem;margin-bottom:14px}.secret b{color:var(--ink)}
+ol.log{list-style:none;margin:0;padding:0}
+ol.log li{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}
+ol.log li:first-child{border-top:0}
+.who{font-size:.8rem;color:var(--sub);white-space:nowrap}
+.chip{font-size:.8rem;font-weight:700;color:#fff;padding:2px 10px;border-radius:99px;white-space:nowrap}
+.chip.yes{background:var(--yes)}.chip.partial_yes{background:var(--pyes)}.chip.neutral{background:var(--neu)}.chip.partial_no{background:var(--pno)}.chip.no{background:var(--no)}
+.chip.correct{background:var(--yes)}.chip.wrong{background:var(--no)}.chip.wait{background:var(--neu)}
+.tag{font-size:.75rem;border:1px solid var(--acc);color:var(--acc);border-radius:4px;padding:0 5px;margin-right:6px}
+.ans{display:grid;gap:8px;margin-top:10px}
+.ans button{color:#fff;border:0;font-weight:700;padding:12px}
+.ans .yes{background:var(--yes)}.ans .partial_yes{background:var(--pyes)}.ans .neutral{background:var(--neu)}.ans .partial_no{background:var(--pno)}.ans .no{background:var(--no)}
+.tabs{display:flex;gap:0;margin-bottom:10px}.tabs button{flex:1;border-radius:0}.tabs button:first-child{border-radius:8px 0 0 8px}.tabs button:last-child{border-radius:0 8px 8px 0}
+.tabs button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
+.notice{background:var(--bg);border:1px solid var(--acc);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-weight:600}
+.big{font-size:1.15rem;font-weight:700;margin:4px 0}
+.err{color:var(--no);min-height:1.5em;margin:8px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<section id="home">
+  <h1>ターン制アキネイター</h1>
+  <p class="lead">お題を決めて、はい/いいえで相手のお題を当てよう。</p>
+  <div class="card">
+    <label for="name">ニックネーム</label>
+    <input id="name" type="text" maxlength="20" placeholder="例: たろう" autocomplete="off">
+  </div>
+  <div class="card">
+    <label for="newCode">部屋コード(自由に決められます。空欄なら自動で作成)</label>
+    <input id="newCode" type="text" maxlength="20" placeholder="例: ともだち会 / room-123" autocomplete="off" style="margin-bottom:10px">
+    <button id="create" class="primary" style="width:100%">部屋をつくる</button>
+    <div class="sep">または、友達から聞いた部屋コードで参加</div>
+    <div class="row">
+      <input id="code" type="text" maxlength="20" placeholder="部屋コード" autocomplete="off">
+      <button id="join" style="flex:0 0 auto">参加する</button>
+    </div>
+    <p class="err" id="homeErr" role="alert"></p>
+  </div>
+</section>
+
+<section id="game" hidden>
+  <div class="bar">
+    <div><div style="font-size:.8rem;color:var(--sub)">部屋コード</div><div class="code" id="roomCode"></div></div>
+    <div class="row" style="flex:0 0 auto;gap:6px"><button id="copy">コードをコピー</button><button id="leave">退出</button></div>
+  </div>
+  <div id="players" class="secret"></div>
+
+  <div id="lobby" class="card" hidden>友達の参加を待っています。部屋コードを伝えてください。</div>
+
+  <div id="setup" class="card" hidden>
+    <label for="secretIn">あなたのお題(相手には見えません)</label>
+    <div class="row">
+      <input id="secretIn" type="text" maxlength="100" placeholder="例: ドラえもん / 東京タワー" autocomplete="off">
+      <button id="secretBtn" class="primary" style="flex:0 0 auto">決定</button>
+    </div>
+    <p id="setupWait" class="secret" hidden style="margin:10px 0 0">お題を決定しました。相手を待っています…</p>
+  </div>
+
+  <div id="play" hidden>
+    <div id="turn" class="turn"></div>
+    <div id="mySecret" class="secret"></div>
+    <div id="act" class="card" hidden></div>
+    <div class="card" id="logCard"><div class="tabs" id="logTabs"></div><ol class="log" id="log"></ol></div>
+  </div>
+
+  <div id="end" class="card" hidden>
+    <div class="big" id="result"></div>
+    <div id="reveal" class="secret"></div>
+    <button id="rematch" class="primary" style="width:100%">もう一度あそぶ(お題を決め直す)</button>
+  </div>
+  <p class="err" id="gameErr" role="alert"></p>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+// ===== ターン制アキネイター (サーバー不要・WebRTC/PeerJS) =====
+// 部屋をつくった人(ホスト)のブラウザがゲーム進行役になり、参加者と直接通信します。
+const LABEL={yes:'はい',partial_yes:'部分的にはい',neutral:'どちらでもない',partial_no:'部分的にいいえ',no:'いいえ'};
+const ORDER=['yes','partial_yes','neutral','partial_no','no'];
+const ANSWERS=ORDER, CODE_CHARS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', PREFIX='akinator-turn-v1-', MAX_TEXT=100;
+const $=(id)=>document.getElementById(id);
+const esc=(s)=>String(s).replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clean=(s)=>String(s??'').trim().slice(0,MAX_TEXT);
+const ls={get(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}},del(k){try{localStorage.removeItem(k)}catch{}}};
+// 部屋コードは日本語・記号も可(最大20文字)。大文字小文字・全角半角の違いは無視して照合する
+const norm=(c)=>c.trim().normalize('NFKC').toLowerCase();
+const pid=(c)=>PREFIX+Array.from(new TextEncoder().encode(norm(c)),(b)=>b.toString(16).padStart(2,'0')).join('');
+const rnd=(n)=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
+
+let state=null,mode='ask',logFilter='mine',wasLC=false;
+let peer=null,isHost=false,room=null,guestConn=null,hostConn=null,joinTimer=null,leaving=false,gen=0;
+$('name').value=ls.get('akinator-name')||'';
+const myName=()=>{const n=$('name').value.trim();ls.set('akinator-name',n);return n||'プレイヤー'};
+const showErr=(t)=>{(state?$('gameErr'):$('homeErr')).textContent=t||''};
+
+// ---------- ホスト側(ゲーム進行) ----------
+function makeCode(){let c='';for(let i=0;i<5;i++)c+=CODE_CHARS[rnd(CODE_CHARS.length)];return c}
+function resetRound(){room.phase='setup';room.turn=rnd(2);room.first=room.turn;room.lastChance=false;room.pending=null;room.log=[];room.winner=null;room.players.forEach((p)=>p.secret='')}
+function view(i){
+  const ended=room.phase==='end', guestUp=!!(guestConn&&guestConn.open);
+  return {code:room.code,you:i,phase:room.phase,turn:room.turn,
+    names:room.players.map((p)=>p.name),connected:[true,guestUp].slice(0,room.players.length),
+    secretSet:room.players.map((p)=>!!p.secret),mySecret:room.players[i].secret,
+    pending:room.pending&&{type:room.pending.type,text:room.pending.text,by:room.pending.by},
+    log:room.log.map((e)=>({...e})),winner:room.winner,lastChance:!!room.lastChance,secrets:ended?room.players.map((p)=>p.secret):null};
+}
+function broadcast(){
+  ls.set('akinator-host',{room});
+  state=view(0);render();
+  if(guestConn&&guestConn.open&&room.players[1])guestConn.send({type:'state',state:view(1)});
+}
+function handle(me,m){
+  const opp=1-me;
+  switch(m.type){
+    case 'setSecret':{const s=clean(m.text);if(room.phase!=='setup'||!s)return;
+      room.players[me].secret=s;if(room.players.every((p)=>p.secret))room.phase='play';break}
+    case 'ask':case 'guess':{const t=clean(m.text);
+      if(room.phase!=='play'||room.turn!==me||room.pending||!t)return;
+      if(room.lastChance&&m.type==='ask')return; // 最後のチャンスは解答のみ
+      const e={no:room.log.length+1,by:me,type:m.type==='ask'?'question':'guess',text:t,result:null};
+      room.log.push(e);room.pending=e;break}
+    case 'answer':{const e=room.pending;
+      if(!e||e.type!=='question'||e.by!==opp||!ANSWERS.includes(m.value))return;
+      e.result=m.value;room.pending=null;room.turn=me;break}
+    case 'judge':{const e=room.pending;if(!e||e.type!=='guess'||e.by!==opp)return;
+      e.result=m.correct?'correct':'wrong';room.pending=null;
+      if(room.lastChance){ // 最後のチャンスへの判定(判定者meは先に正解した側)
+        room.phase='end';room.lastChance=false;
+        room.winner=m.correct?'draw':me; // 正解なら引き分け、外れなら先に当てた側の勝ち
+      }else if(m.correct){
+        room.lastChance=true;room.turn=me; // 先攻・後攻どちらが正解しても、相手に最後の1回
+      }else room.turn=me;
+      break}
+    case 'rematch':if(room.phase!=='end')return;resetRound();break;
+    default:return;
+  }
+  broadcast();
+}
+function startHost(code,restoring,tries=0,custom=false){
+  peer=new Peer(pid(code));
+  peer.on('open',()=>{isHost=true;if(!room)return;broadcast()});
+  peer.on('connection',(c)=>{
+    c.on('data',(m)=>{
+      if(m.type==='hello'){
+        const p=room.players[1];
+        if(!p){room.players.push({name:clean(m.name)||'プレイヤー',secret:'',token:m.token});resetRound()}
+        else if(p.token!==m.token){c.send({type:'error',message:'この部屋は満員です'});setTimeout(()=>c.close(),300);return}
+        if(guestConn&&guestConn!==c)guestConn.close();
+        guestConn=c;broadcast();
+      }else if(c===guestConn&&room.players[1])handle(1,m);
+    });
+    c.on('close',()=>{if(c===guestConn){guestConn=null;if(room)broadcast()}});
+  });
+  peer.on('error',(e)=>{
+    if(e.type==='unavailable-id'){
+      if(restoring&&tries<10){peer.destroy();showHome('前回の部屋に再接続しています…');setTimeout(()=>startHost(code,true,tries+1),2000)}
+      else if(!restoring){peer.destroy();
+        if(custom){room=null;showHome('そのコードはすでに使われています。別のコードにしてください')}
+        else{const nc=makeCode();room.code=nc;startHost(nc,false)}} // 自動コードの衝突→再発行
+      else{ls.del('akinator-host');room=null;showHome('前回の部屋を復元できませんでした')}
+    }else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'){
+      showErr('接続サービスに繋がりません。ネットワークを確認してください');
+    }
+  });
+}
+function showHome(msg){state=null;$('home').hidden=false;$('game').hidden=true;$('homeErr').textContent=msg||''}
+
+// ---------- ゲスト側 ----------
+function joinRoom(code,auto){
+  code=code.trim().slice(0,20);if(!code)return showErr('部屋コードを入力してください');
+  let g=ls.get('akinator-guest');
+  if(!g||norm(g.code)!==norm(code))g={code,token:crypto.randomUUID()};
+  ls.set('akinator-guest',g);
+  const my=++gen;
+  if(peer)peer.destroy();
+  peer=new Peer();
+  peer.on('open',()=>{
+    if(my!==gen)return;
+    hostConn=peer.connect(pid(code),{reliable:true});
+    hostConn.on('open',()=>{clearTimeout(joinTimer);hostConn.send({type:'hello',name:myName(),token:g.token})});
+    hostConn.on('data',(m)=>{
+      if(m.type==='state'){state=m.state;showErr('');render()}
+      else if(m.type==='error'){ls.del('akinator-guest');showErr(m.message)}
+    });
+    hostConn.on('close',()=>{if(leaving||my!==gen)return;showErr('ホストとの接続が切れました。再接続しています…');setTimeout(()=>joinRoom(code,true),2500)});
+  });
+  peer.on('error',(e)=>{
+    if(my!==gen)return;
+    if(e.type==='peer-unavailable'){
+      if(state||auto){showErr('ホストを待っています…');setTimeout(()=>joinRoom(code,true),3000)}
+      else{ls.del('akinator-guest');showErr('部屋が見つかりません(コードを確認、またはホストが開いているか確認してください)')}
+    }else showErr('接続に失敗しました。時間をおいて再度お試しください');
+  });
+  clearTimeout(joinTimer);
+  joinTimer=setTimeout(()=>{if(!state)showErr('接続できませんでした。ネットワーク環境によっては通信できない場合があります')},15000);
+}
+
+// ---------- 操作 ----------
+function send(m){if(isHost)handle(0,m);else if(hostConn&&hostConn.open)hostConn.send(m)}
+$('create').onclick=()=>{
+  $('homeErr').textContent='';
+  ls.del('akinator-guest');
+  const typed=$('newCode').value.trim().slice(0,20);
+  const code=typed||makeCode();
+  room={code,players:[{name:myName(),secret:'',token:'host'}],phase:'lobby',turn:0,pending:null,log:[],winner:null};
+  startHost(code,false,0,!!typed);
+};
+$('join').onclick=()=>{$('homeErr').textContent='';joinRoom($('code').value,false)};
+$('leave').onclick=()=>{if(!confirm('この部屋から退出します。よろしいですか?'))return;leaving=true;ls.del('akinator-host');ls.del('akinator-guest');location.reload()};
+$('copy').onclick=()=>{navigator.clipboard?.writeText(state.code);$('copy').textContent='コピーしました';setTimeout(()=>$('copy').textContent='コードをコピー',1500)};
+$('secretBtn').onclick=()=>{const t=$('secretIn').value.trim();if(t)send({type:'setSecret',text:t})};
+$('secretIn').onkeydown=(e)=>{if(e.key==='Enter'&&!e.isComposing)$('secretBtn').click()};
+$('rematch').onclick=()=>send({type:'rematch'});
+
+function logItem(e,s){
+  const who=e.by===s.you?'あなた':esc(s.names[e.by]);
+  const tag=e.type==='guess'?'<span class="tag">解答</span>':'';
+  let chip='<span class="chip wait">回答待ち</span>';
+  if(e.result){chip=e.type==='guess'
+    ?`<span class="chip ${e.result}">${e.result==='correct'?'正解':'不正解'}</span>`
+    :`<span class="chip ${e.result}">${LABEL[e.result]}</span>`}
+  return `<li><span class="who">${e.no}. ${who}</span><span>${tag}${esc(e.text)}</span>${chip}</li>`;
+}
+
+function render(){
+  const s=state;if(!s)return;
+  if(s.lastChance){mode='guess';wasLC=true}else if(wasLC){mode='ask';wasLC=false}
+  $('home').hidden=true;$('game').hidden=false;$('gameErr').textContent='';
+  $('roomCode').textContent=s.code;
+  const opp=1-s.you;
+  $('players').innerHTML=s.names.map((n,i)=>`<b>${esc(n)}</b>${i===s.you?'(あなた)':''}${s.connected[i]?'':' <span style="color:var(--no)">[切断中]</span>'}`).join(' vs ')||'';
+  $('lobby').hidden=s.phase!=='lobby';
+  $('setup').hidden=s.phase!=='setup';
+  $('play').hidden=!(s.phase==='play'||s.phase==='end');
+  $('end').hidden=s.phase!=='end';
+
+  if(s.phase==='setup'){
+    const done=s.secretSet[s.you];
+    $('secretIn').disabled=done;$('secretBtn').disabled=done;
+    $('setupWait').hidden=!done;
+    if(done)$('secretIn').value=s.mySecret;
+  }
+  if(s.phase==='play'||s.phase==='end'){
+    $('mySecret').innerHTML=`あなたのお題: <b>${esc(s.mySecret)}</b>`;
+    const tabs=[['mine','自分の質問',(e)=>e.by===s.you],['theirs','相手の質問',(e)=>e.by!==s.you],['all','すべて',()=>true]];
+    $('logTabs').innerHTML=tabs.map(([k,l,f])=>`<button data-f="${k}" aria-pressed="${logFilter===k}">${l}(${s.log.filter(f).length})</button>`).join('');
+    $('logTabs').querySelectorAll('[data-f]').forEach((b)=>b.onclick=()=>{logFilter=b.dataset.f;render()});
+    const cur=tabs.find((t)=>t[0]===logFilter)[2];
+    $('log').innerHTML=s.log.filter(cur).reverse().map((e)=>logItem(e,s)).join('')||'<li><span></span><span class="who">まだありません</span><span></span></li>';
+    const t=$('turn'),act=$('act');
+    if(s.phase==='end'){
+      t.hidden=true;act.hidden=true;
+      $('result').textContent=s.winner==='draw'?'引き分け!お互いにお題を当てました':s.winner===s.you?'あなたの勝ち!':`${s.names[s.winner]}の勝ち`;
+      $('reveal').innerHTML=s.names.map((n,i)=>`${esc(n)}のお題: <b>${esc(s.secrets[i])}</b>`).join('<br>');
+      return;
+    }
+    t.hidden=false;
+    const mine=s.turn===s.you;
+    t.className='turn '+(mine?'mine':'theirs');
+    t.textContent=s.lastChance?(mine?'あなたの最後のチャンス':`${s.names[s.turn]}の最後のチャンス(当てれば引き分け)`):(mine?'あなたのターン':`${s.names[s.turn]}のターン`);
+    const p=s.pending;
+    act.hidden=false;
+    if(p&&p.by===opp&&p.type==='question'){
+      act.innerHTML=`<div class="secret">${esc(s.names[opp])}からの質問(あなたのお題について)</div><div class="big">${esc(p.text)}</div>
+      <div class="ans">${ORDER.map((k)=>`<button class="${k}" data-a="${k}">${LABEL[k]}</button>`).join('')}</div>`;
+      act.querySelectorAll('[data-a]').forEach((b)=>b.onclick=()=>send({type:'answer',value:b.dataset.a}));
+    }else if(p&&p.by===opp&&p.type==='guess'){
+      act.innerHTML=`<div class="secret">${esc(s.names[opp])}の解答。あなたのお題と合っていますか?</div><div class="big">${esc(p.text)}</div>
+      <div class="row" style="margin-top:10px"><button class="primary" data-j="1">正解</button><button data-j="0">不正解</button></div>`;
+      act.querySelectorAll('[data-j]').forEach((b)=>b.onclick=()=>send({type:'judge',correct:b.dataset.j==='1'}));
+    }else if(p){
+      act.innerHTML=`<div class="secret">${p.type==='guess'?'解答':'質問'}を送りました。相手の返答を待っています…</div><div class="big">${esc(p.text)}</div>`;
+    }else if(mine){
+      const prev=$('inp')?.value||'';
+      act.innerHTML=`${s.lastChance?'<div class="notice">相手が正解しました。最後のチャンスです。あなたも当てれば引き分けです。</div>':`<div class="tabs"><button data-m="ask" aria-pressed="${mode==='ask'}">質問する</button><button data-m="guess" aria-pressed="${mode==='guess'}">解答する</button></div>`}
+      <input id="inp" type="text" maxlength="100" autocomplete="off" placeholder="${mode==='ask'?'例: それは生き物ですか?':'相手のお題はこれだ!'}">
+      <button id="go" class="primary" style="width:100%;margin-top:10px">${mode==='ask'?'質問を送る':'この答えで解答する'}</button>`;
+      $('inp').value=prev;
+      act.querySelectorAll('[data-m]').forEach((b)=>b.onclick=()=>{mode=b.dataset.m;render()});
+      const go=()=>{const v=$('inp').value.trim();if(!v)return;
+        if(mode==='guess'&&!confirm(`「${v}」で解答しますか?`))return;
+        send({type:mode,text:v});$('inp').value=''};
+      $('go').onclick=go;$('inp').onkeydown=(e)=>{if(e.key==='Enter'&&!e.isComposing)go()};
+    }else{
+      act.hidden=true;
+    }
+  }
+}
+
+// ---------- 起動時の復元 ----------
+(()=>{
+  const h=ls.get('akinator-host'),g=ls.get('akinator-guest');
+  if(h&&h.room){room=h.room;startHost(room.code,true)}
+  else if(g)joinRoom(g.code,true);
+})();
+</script>
+</body>
+</html>
